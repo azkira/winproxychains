@@ -38,9 +38,20 @@ int pc_config_find_path(const wchar_t *cli_path, wchar_t *out_path, size_t out_c
         return 0;
     }
 
-    DWORD env_len = GetEnvironmentVariableW(L"PROXYCHAINS_CONF_FILE", candidate, MAX_PATH);
+    DWORD env_len = GetEnvironmentVariableW(L"VIBEDCHAINS_CONF_FILE", candidate, MAX_PATH);
     if (env_len > 0 && env_len < MAX_PATH && file_exists_w(candidate)) {
         GetFullPathNameW(candidate, (DWORD)out_cch, out_path, NULL);
+        return 1;
+    }
+
+    env_len = GetEnvironmentVariableW(L"PROXYCHAINS_CONF_FILE", candidate, MAX_PATH);
+    if (env_len > 0 && env_len < MAX_PATH && file_exists_w(candidate)) {
+        GetFullPathNameW(candidate, (DWORD)out_cch, out_path, NULL);
+        return 1;
+    }
+
+    if (file_exists_w(L"vibedchains.conf")) {
+        GetFullPathNameW(L"vibedchains.conf", (DWORD)out_cch, out_path, NULL);
         return 1;
     }
 
@@ -54,7 +65,19 @@ int pc_config_find_path(const wchar_t *cli_path, wchar_t *out_path, size_t out_c
         wchar_t *slash = wcsrchr(candidate, L'\\');
         if (slash) {
             *(slash + 1) = L'\0';
-            wcsncat(candidate, L"proxychains.conf", MAX_PATH - wcslen(candidate) - 1);
+            wchar_t exe_dir[MAX_PATH];
+            wcscpy(exe_dir, candidate);
+
+            _snwprintf(candidate, MAX_PATH, L"%svibedchains.conf", exe_dir);
+            candidate[MAX_PATH - 1] = L'\0';
+            if (file_exists_w(candidate)) {
+                wcsncpy(out_path, candidate, out_cch - 1);
+                out_path[out_cch - 1] = L'\0';
+                return 1;
+            }
+
+            _snwprintf(candidate, MAX_PATH, L"%sproxychains.conf", exe_dir);
+            candidate[MAX_PATH - 1] = L'\0';
             if (file_exists_w(candidate)) {
                 wcsncpy(out_path, candidate, out_cch - 1);
                 out_path[out_cch - 1] = L'\0';
@@ -63,9 +86,19 @@ int pc_config_find_path(const wchar_t *cli_path, wchar_t *out_path, size_t out_c
         }
     }
 
-    env_len = GetEnvironmentVariableW(L"USERPROFILE", candidate, MAX_PATH);
+    wchar_t home[MAX_PATH];
+    env_len = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
     if (env_len > 0 && env_len < MAX_PATH) {
-        wcsncat(candidate, L"\\.proxychains\\proxychains.conf", MAX_PATH - wcslen(candidate) - 1);
+        _snwprintf(candidate, MAX_PATH, L"%s\\.vibedchains\\vibedchains.conf", home);
+        candidate[MAX_PATH - 1] = L'\0';
+        if (file_exists_w(candidate)) {
+            wcsncpy(out_path, candidate, out_cch - 1);
+            out_path[out_cch - 1] = L'\0';
+            return 1;
+        }
+
+        _snwprintf(candidate, MAX_PATH, L"%s\\.proxychains\\proxychains.conf", home);
+        candidate[MAX_PATH - 1] = L'\0';
         if (file_exists_w(candidate)) {
             wcsncpy(out_path, candidate, out_cch - 1);
             out_path[out_cch - 1] = L'\0';

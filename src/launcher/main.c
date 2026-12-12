@@ -77,21 +77,27 @@ static void append_quoted_arg(wchar_t **buf, size_t *cap, size_t *len, const wch
 }
 
 static int find_hook_dll(wchar_t *out_path, size_t out_cch) {
-    wchar_t exe_path[MAX_PATH];
-    DWORD len = GetModuleFileNameW(NULL, exe_path, MAX_PATH);
+    wchar_t exe_dir[MAX_PATH];
+    DWORD len = GetModuleFileNameW(NULL, exe_dir, MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
         return 0;
     }
-    wchar_t *slash = wcsrchr(exe_path, L'\\');
+    wchar_t *slash = wcsrchr(exe_dir, L'\\');
     if (!slash) {
         return 0;
     }
     *(slash + 1) = L'\0';
-    _snwprintf(out_path, out_cch, L"%sproxychains_hook.dll", exe_path);
-    out_path[out_cch - 1] = L'\0';
 
-    DWORD attr = GetFileAttributesW(out_path);
-    return (attr != INVALID_FILE_ATTRIBUTES) && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+    const wchar_t *names[2] = { L"vibedchains_hook.dll", L"proxychains_hook.dll" };
+    for (int i = 0; i < 2; i++) {
+        _snwprintf(out_path, out_cch, L"%s%s", exe_dir, names[i]);
+        out_path[out_cch - 1] = L'\0';
+        DWORD attr = GetFileAttributesW(out_path);
+        if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int wmain(int argc, wchar_t **argv) {
@@ -144,7 +150,7 @@ int wmain(int argc, wchar_t **argv) {
 
     wchar_t dll_path[MAX_PATH];
     if (!find_hook_dll(dll_path, MAX_PATH)) {
-        fwprintf(stderr, L"[proxychains] error: proxychains_hook.dll not found next to vibedchains.exe\n");
+        fwprintf(stderr, L"[proxychains] error: vibedchains_hook.dll not found next to vibedchains.exe\n");
         pc_log_cleanup();
         return 1;
     }

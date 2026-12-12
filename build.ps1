@@ -39,5 +39,5 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Copy-Item -Path (Join-Path $Root "proxychains.conf") -Destination (Join-Path $BuildDir "bin\proxychains.conf") -Force
+Copy-Item -Path (Join-Path $Root "proxychains.conf") -Destination (Join-Path $BuildDir "bin\vibedchains.conf") -Force
 Write-Host "Build succeeded. Output in $BuildDir\bin"

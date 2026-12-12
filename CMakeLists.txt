@@ -3,6 +3,10 @@ if(POLICY CMP0141)
     cmake_policy(SET CMP0141 NEW)
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded")
 endif()
+if(POLICY CMP0091)
+    cmake_policy(SET CMP0091 NEW)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 project(winproxychains C)
 
 set(CMAKE_C_STANDARD 11)
@@ -32,7 +36,7 @@ add_executable(vibedchains
 target_include_directories(vibedchains PRIVATE src)
 target_link_libraries(vibedchains PRIVATE ws2_32)
 
-add_library(proxychains_hook SHARED
+add_library(vibedchains_hook SHARED
     src/hook/dllmain.c
     src/hook/iat_hook.c
     src/hook/fake_dns.c
@@ -41,8 +45,8 @@ add_library(proxychains_hook SHARED
     src/hook/hooks.c
     ${COMMON_SOURCES}
 )
-target_include_directories(proxychains_hook PRIVATE src)
-target_link_libraries(proxychains_hook PRIVATE ws2_32)
+target_include_directories(vibedchains_hook PRIVATE src)
+target_link_libraries(vibedchains_hook PRIVATE ws2_32)
 
 add_executable(test_client
     tests/test_client.c
