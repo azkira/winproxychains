@@ -25,12 +25,12 @@ set(COMMON_SOURCES
     src/common/inject.c
 )
 
-add_executable(proxychains
+add_executable(vibedchains
     src/launcher/main.c
     ${COMMON_SOURCES}
 )
-target_include_directories(proxychains PRIVATE src)
-target_link_libraries(proxychains PRIVATE ws2_32)
+target_include_directories(vibedchains PRIVATE src)
+target_link_libraries(vibedchains PRIVATE ws2_32)
 
 add_library(proxychains_hook SHARED
     src/hook/dllmain.c

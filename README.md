@@ -23,7 +23,7 @@ Requirements: Visual Studio (with C/C++ x64 build tools) and CMake.
 ```
 
 Outputs are placed in `build\bin\`:
-- `proxychains.exe` (CLI launcher)
+- `vibedchains.exe` (CLI launcher)
 - `proxychains_hook.dll` (IAT hook & proxy engine DLL)
 - `proxychains.conf` (default config)
 - `test_client.exe` and `test_suite.exe` (end-to-end test suite)
@@ -31,12 +31,12 @@ Outputs are placed in `build\bin\`:
 ## Usage
 
 ```powershell
-.\build\bin\proxychains.exe [-q] [-f <config_file>] <program> [args...]
+.\build\bin\vibedchains.exe [-q] [-f <config_file>] <program> [args...]
 ```
 
 Example:
 ```powershell
-.\build\bin\proxychains.exe -f .\proxychains.conf curl.exe https://example.com
+.\build\bin\vibedchains.exe -f .\proxychains.conf curl.exe https://example.com
 ```
 
 ### Config Search Order
@@ -44,12 +44,12 @@ Example:
 1. `-f <config_file>` CLI argument
 2. `PROXYCHAINS_CONF_FILE` environment variable
 3. `.\proxychains.conf` (current working directory)
-4. `<exe_dir>\proxychains.conf` (next to `proxychains.exe`)
+4. `<exe_dir>\proxychains.conf` (next to `vibedchains.exe`)
 5. `%USERPROFILE%\.proxychains\proxychains.conf`
 
 ## Architecture
 
-1. **`proxychains.exe`** (`src/launcher/`): Parses CLI options, locates `proxychains.conf` and `proxychains_hook.dll`, spawns the target x64 process with `CREATE_SUSPENDED`, injects `proxychains_hook.dll` via `VirtualAllocEx` + `WriteProcessMemory` + `CreateRemoteThread(LoadLibraryW)`, and resumes the main thread.
+1. **`vibedchains.exe`** (`src/launcher/`): Parses CLI options, locates `proxychains.conf` and `proxychains_hook.dll`, spawns the target x64 process with `CREATE_SUSPENDED`, injects `proxychains_hook.dll` via `VirtualAllocEx` + `WriteProcessMemory` + `CreateRemoteThread(LoadLibraryW)`, and resumes the main thread.
 2. **`proxychains_hook.dll`** (`src/hook/`):
    - `iat_hook.c`: Walks PE Import Address Tables of all loaded modules and patches `ws2_32.dll` / `wsock32.dll` / `kernel32.dll` imports.
    - `fake_dns.c`: Thread-safe mapping between hostnames and synthetic IPs in `<remote_dns_subnet>.0.0.0/8`.
@@ -65,6 +65,6 @@ Example:
 
 ## Limitations
 
-- **x64 only:** Both `proxychains.exe` and `proxychains_hook.dll` target x64 Windows; 32-bit (WoW64) targets are rejected cleanly by the launcher.
+- **x64 only:** Both `vibedchains.exe` and `proxychains_hook.dll` target x64 Windows; 32-bit (WoW64) targets are rejected cleanly by the launcher.
 - **TCP (`SOCK_STREAM`) IPv4 only:** UDP and raw sockets are passed through directly, matching `haad/proxychains`.
 - **Dynamically linked Winsock2:** Statically linked or raw-syscall binaries without `ws2_32.dll` imports are not intercepted.

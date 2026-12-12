@@ -10,7 +10,7 @@
 static void print_usage(void) {
     fwprintf(stderr,
              L"WinProxyChains - Windows x64 ProxyChains recreation\n"
-             L"Usage: proxychains.exe [-q] [-f <config_file>] <program> [args...]\n"
+             L"Usage: vibedchains.exe [-q] [-f <config_file>] <program> [args...]\n"
              L"  -q               Quiet mode (suppress proxychains logs)\n"
              L"  -f <config_file> Specify configuration file path\n");
 }
@@ -144,7 +144,7 @@ int wmain(int argc, wchar_t **argv) {
 
     wchar_t dll_path[MAX_PATH];
     if (!find_hook_dll(dll_path, MAX_PATH)) {
-        fwprintf(stderr, L"[proxychains] error: proxychains_hook.dll not found next to proxychains.exe\n");
+        fwprintf(stderr, L"[proxychains] error: proxychains_hook.dll not found next to vibedchains.exe\n");
         pc_log_cleanup();
         return 1;
     }

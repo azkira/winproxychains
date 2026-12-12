@@ -441,7 +441,7 @@ int main(void) {
     if (slash) *slash = '\0';
 
     char pc_exe[MAX_PATH], tc_exe[MAX_PATH], conf_path[MAX_PATH];
-    snprintf(pc_exe, MAX_PATH, "%s\\proxychains.exe", bin_dir);
+    snprintf(pc_exe, MAX_PATH, "%s\\vibedchains.exe", bin_dir);
     snprintf(tc_exe, MAX_PATH, "%s\\test_client.exe", bin_dir);
     snprintf(conf_path, MAX_PATH, "%s\\test_runtime.conf", bin_dir);
 
