@@ -19,9 +19,6 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")
 
 set(COMMON_SOURCES
     src/common/log.c
@@ -29,14 +26,14 @@ set(COMMON_SOURCES
     src/common/inject.c
 )
 
-add_executable(vibedchains
+add_executable(proxychains2
     src/launcher/main.c
     ${COMMON_SOURCES}
 )
-target_include_directories(vibedchains PRIVATE src)
-target_link_libraries(vibedchains PRIVATE ws2_32)
+target_include_directories(proxychains2 PRIVATE src)
+target_link_libraries(proxychains2 PRIVATE ws2_32)
 
-add_library(vibedchains_hook SHARED
+add_library(proxychains2_hook SHARED
     src/hook/dllmain.c
     src/hook/iat_hook.c
     src/hook/fake_dns.c
@@ -45,8 +42,8 @@ add_library(vibedchains_hook SHARED
     src/hook/hooks.c
     ${COMMON_SOURCES}
 )
-target_include_directories(vibedchains_hook PRIVATE src)
-target_link_libraries(vibedchains_hook PRIVATE ws2_32)
+target_include_directories(proxychains2_hook PRIVATE src)
+target_link_libraries(proxychains2_hook PRIVATE ws2_32)
 
 add_executable(test_client
     tests/test_client.c

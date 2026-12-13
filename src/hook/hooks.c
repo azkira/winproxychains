@@ -58,14 +58,18 @@ static FARPROC real_get_proc(HMODULE mod, const char *name) {
     return GetProcAddress(mod, name);
 }
 
-static pfn_connect get_real_connect(void) {
-    if (!orig_connect) {
+static void *resolve_ws2_orig(void **slot, const char *name) {
+    if (!*slot) {
         HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
         if (ws2) {
-            orig_connect = (pfn_connect)(void *)real_get_proc(ws2, "connect");
+            *slot = (void *)real_get_proc(ws2, name);
         }
     }
-    return orig_connect;
+    return *slot;
+}
+
+static pfn_connect get_real_connect(void) {
+    return (pfn_connect)resolve_ws2_orig((void **)&orig_connect, "connect");
 }
 
 static int is_numeric_ip(const char *host) {
@@ -108,6 +112,55 @@ static uint16_t parse_service_port(const char *svc) {
     return 0;
 }
 
+static int should_proxy_socket(SOCKET s, const struct sockaddr *name, int namelen) {
+    if (tls_in_hook || !g_cfg || !name || namelen < (int)sizeof(struct sockaddr_in) ||
+        name->sa_family != AF_INET) {
+        return 0;
+    }
+    int stype = 0;
+    int slen = sizeof(stype);
+    if (getsockopt(s, SOL_SOCKET, SO_TYPE, (char *)&stype, &slen) != 0 || stype != SOCK_STREAM) {
+        return 0;
+    }
+    const struct sockaddr_in *sin = (const struct sockaddr_in *)name;
+    return !pc_is_localnet(g_cfg, sin->sin_addr.s_addr);
+}
+
+static int hints_allow_fake(int family, int flags) {
+    return (family == AF_UNSPEC || family == AF_INET) && !(flags & AI_PASSIVE);
+}
+
+static int build_fake_addrinfo(const char *node, const char *svc, int socktype, int protocol, void **out_ai) {
+    uint32_t fake_ip = pc_fake_dns_alloc(node);
+    if (fake_ip == 0) {
+        return EAI_MEMORY;
+    }
+
+    ADDRINFOA *ai = (ADDRINFOA *)calloc(1, sizeof(ADDRINFOA));
+    struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
+    if (!ai || !sin) {
+        free(ai);
+        free(sin);
+        return EAI_MEMORY;
+    }
+
+    sin->sin_family = AF_INET;
+    sin->sin_addr.s_addr = fake_ip;
+    sin->sin_port = parse_service_port(svc);
+
+    ai->ai_family = AF_INET;
+    ai->ai_socktype = socktype ? socktype : SOCK_STREAM;
+    ai->ai_protocol = protocol ? protocol : IPPROTO_TCP;
+    ai->ai_addrlen = sizeof(struct sockaddr_in);
+    ai->ai_addr = (struct sockaddr *)sin;
+    ai->ai_canonname = NULL;
+    ai->ai_next = NULL;
+
+    pc_fake_dns_track_addrinfo(ai);
+    *out_ai = ai;
+    return 0;
+}
+
 /* ---- Winsock Hooks ---- */
 
 static int WSAAPI hook_connect(SOCKET s, const struct sockaddr *name, int namelen) {
@@ -117,24 +170,12 @@ static int WSAAPI hook_connect(SOCKET s, const struct sockaddr *name, int namele
         return SOCKET_ERROR;
     }
 
-    if (tls_in_hook || !g_cfg || !name || namelen < (int)sizeof(struct sockaddr_in) ||
-        name->sa_family != AF_INET) {
-        return real_conn(s, name, namelen);
-    }
-
-    int stype = 0;
-    int slen = sizeof(stype);
-    if (getsockopt(s, SOL_SOCKET, SO_TYPE, (char *)&stype, &slen) != 0 || stype != SOCK_STREAM) {
-        return real_conn(s, name, namelen);
-    }
-
-    const struct sockaddr_in *sin = (const struct sockaddr_in *)name;
-    if (pc_is_localnet(g_cfg, sin->sin_addr.s_addr)) {
+    if (!should_proxy_socket(s, name, namelen)) {
         return real_conn(s, name, namelen);
     }
 
     tls_in_hook = 1;
-    int rc = pc_connect_chain(s, g_cfg, sin, real_conn);
+    int rc = pc_connect_chain(s, g_cfg, (const struct sockaddr_in *)name, real_conn);
     tls_in_hook = 0;
     return rc;
 }
@@ -142,30 +183,11 @@ static int WSAAPI hook_connect(SOCKET s, const struct sockaddr *name, int namele
 static int WSAAPI hook_WSAConnect(SOCKET s, const struct sockaddr *name, int namelen,
                                   LPWSABUF lpCallerData, LPWSABUF lpCalleeData,
                                   LPQOS lpSQOS, LPQOS lpGQOS) {
-    if (!orig_WSAConnect) {
-        HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
-        if (ws2) orig_WSAConnect = (pfn_WSAConnect)(void *)real_get_proc(ws2, "WSAConnect");
-    }
+    pfn_WSAConnect real_wsaconn = (pfn_WSAConnect)resolve_ws2_orig((void **)&orig_WSAConnect, "WSAConnect");
 
-    if (tls_in_hook || !g_cfg || !name || namelen < (int)sizeof(struct sockaddr_in) ||
-        name->sa_family != AF_INET) {
-        return orig_WSAConnect
-            ? orig_WSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS)
-            : SOCKET_ERROR;
-    }
-
-    int stype = 0;
-    int slen = sizeof(stype);
-    if (getsockopt(s, SOL_SOCKET, SO_TYPE, (char *)&stype, &slen) != 0 || stype != SOCK_STREAM) {
-        return orig_WSAConnect
-            ? orig_WSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS)
-            : SOCKET_ERROR;
-    }
-
-    const struct sockaddr_in *sin = (const struct sockaddr_in *)name;
-    if (pc_is_localnet(g_cfg, sin->sin_addr.s_addr)) {
-        return orig_WSAConnect
-            ? orig_WSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS)
+    if (!should_proxy_socket(s, name, namelen)) {
+        return real_wsaconn
+            ? real_wsaconn(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS)
             : SOCKET_ERROR;
     }
 
@@ -176,19 +198,16 @@ static int WSAAPI hook_WSAConnect(SOCKET s, const struct sockaddr *name, int nam
     }
 
     tls_in_hook = 1;
-    int rc = pc_connect_chain(s, g_cfg, sin, real_conn);
+    int rc = pc_connect_chain(s, g_cfg, (const struct sockaddr_in *)name, real_conn);
     tls_in_hook = 0;
     return rc;
 }
 
 static struct hostent * WSAAPI hook_gethostbyname(const char *name) {
-    if (!orig_gethostbyname) {
-        HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
-        if (ws2) orig_gethostbyname = (pfn_gethostbyname)(void *)real_get_proc(ws2, "gethostbyname");
-    }
+    pfn_gethostbyname real_ghbn = (pfn_gethostbyname)resolve_ws2_orig((void **)&orig_gethostbyname, "gethostbyname");
 
     if (tls_in_hook || !should_fake_dns(name)) {
-        return orig_gethostbyname ? orig_gethostbyname(name) : NULL;
+        return real_ghbn ? real_ghbn(name) : NULL;
     }
 
     static __declspec(thread) struct hostent tls_he;
@@ -199,7 +218,7 @@ static struct hostent * WSAAPI hook_gethostbyname(const char *name) {
 
     uint32_t fake_ip = pc_fake_dns_alloc(name);
     if (fake_ip == 0) {
-        return orig_gethostbyname ? orig_gethostbyname(name) : NULL;
+        return real_ghbn ? real_ghbn(name) : NULL;
     }
 
     strncpy(tls_name, name, sizeof(tls_name) - 1);
@@ -221,68 +240,32 @@ static struct hostent * WSAAPI hook_gethostbyname(const char *name) {
 
 static int WSAAPI hook_getaddrinfo(PCSTR pNodeName, PCSTR pServiceName,
                                    const ADDRINFOA *pHints, PADDRINFOA *ppResult) {
-    if (!orig_getaddrinfo) {
-        HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
-        if (ws2) orig_getaddrinfo = (pfn_getaddrinfo)(void *)real_get_proc(ws2, "getaddrinfo");
+    pfn_getaddrinfo real_gai = (pfn_getaddrinfo)resolve_ws2_orig((void **)&orig_getaddrinfo, "getaddrinfo");
+
+    if (tls_in_hook || !ppResult || !should_fake_dns(pNodeName) ||
+        (pHints && !hints_allow_fake(pHints->ai_family, pHints->ai_flags))) {
+        return real_gai ? real_gai(pNodeName, pServiceName, pHints, ppResult) : EAI_FAIL;
     }
 
-    if (tls_in_hook || !ppResult || !should_fake_dns(pNodeName)) {
-        return orig_getaddrinfo
-            ? orig_getaddrinfo(pNodeName, pServiceName, pHints, ppResult)
-            : EAI_FAIL;
+    void *ai = NULL;
+    int rc = build_fake_addrinfo(pNodeName, pServiceName,
+                                 pHints ? pHints->ai_socktype : 0,
+                                 pHints ? pHints->ai_protocol : 0, &ai);
+    if (rc != 0) {
+        return rc;
     }
-
-    if (pHints) {
-        if ((pHints->ai_family != AF_UNSPEC && pHints->ai_family != AF_INET) ||
-            (pHints->ai_flags & AI_PASSIVE)) {
-            return orig_getaddrinfo
-                ? orig_getaddrinfo(pNodeName, pServiceName, pHints, ppResult)
-                : EAI_FAIL;
-        }
-    }
-
-    uint32_t fake_ip = pc_fake_dns_alloc(pNodeName);
-    if (fake_ip == 0) {
-        return EAI_MEMORY;
-    }
-
-    ADDRINFOA *ai = (ADDRINFOA *)calloc(1, sizeof(ADDRINFOA));
-    struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
-    if (!ai || !sin) {
-        free(ai);
-        free(sin);
-        return EAI_MEMORY;
-    }
-
-    sin->sin_family = AF_INET;
-    sin->sin_addr.s_addr = fake_ip;
-    sin->sin_port = parse_service_port(pServiceName);
-
-    ai->ai_family = AF_INET;
-    ai->ai_socktype = (pHints && pHints->ai_socktype) ? pHints->ai_socktype : SOCK_STREAM;
-    ai->ai_protocol = (pHints && pHints->ai_protocol) ? pHints->ai_protocol : IPPROTO_TCP;
-    ai->ai_addrlen = sizeof(struct sockaddr_in);
-    ai->ai_addr = (struct sockaddr *)sin;
-    ai->ai_canonname = NULL;
-    ai->ai_next = NULL;
-
-    pc_fake_dns_track_addrinfo(ai);
-    *ppResult = ai;
+    *ppResult = (PADDRINFOA)ai;
     pc_log("DNS-resolve (getaddrinfo): %s\n", pNodeName);
     return 0;
 }
 
 static int WSAAPI hook_GetAddrInfoW(PCWSTR pNodeName, PCWSTR pServiceName,
                                     const ADDRINFOW *pHints, PADDRINFOW *ppResult) {
-    if (!orig_GetAddrInfoW) {
-        HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
-        if (ws2) orig_GetAddrInfoW = (pfn_GetAddrInfoW)(void *)real_get_proc(ws2, "GetAddrInfoW");
-    }
+    pfn_GetAddrInfoW real_gaiw = (pfn_GetAddrInfoW)resolve_ws2_orig((void **)&orig_GetAddrInfoW, "GetAddrInfoW");
 
-    if (tls_in_hook || !ppResult || !pNodeName || !pNodeName[0] || !g_cfg || !g_cfg->proxy_dns) {
-        return orig_GetAddrInfoW
-            ? orig_GetAddrInfoW(pNodeName, pServiceName, pHints, ppResult)
-            : EAI_FAIL;
+    if (tls_in_hook || !ppResult || !pNodeName || !pNodeName[0] || !g_cfg || !g_cfg->proxy_dns ||
+        (pHints && !hints_allow_fake(pHints->ai_family, pHints->ai_flags))) {
+        return real_gaiw ? real_gaiw(pNodeName, pServiceName, pHints, ppResult) : EAI_FAIL;
     }
 
     char node_a[256] = {0};
@@ -293,47 +276,17 @@ static int WSAAPI hook_GetAddrInfoW(PCWSTR pNodeName, PCWSTR pServiceName,
     }
 
     if (!should_fake_dns(node_a)) {
-        return orig_GetAddrInfoW
-            ? orig_GetAddrInfoW(pNodeName, pServiceName, pHints, ppResult)
-            : EAI_FAIL;
+        return real_gaiw ? real_gaiw(pNodeName, pServiceName, pHints, ppResult) : EAI_FAIL;
     }
 
-    if (pHints) {
-        if ((pHints->ai_family != AF_UNSPEC && pHints->ai_family != AF_INET) ||
-            (pHints->ai_flags & AI_PASSIVE)) {
-            return orig_GetAddrInfoW
-                ? orig_GetAddrInfoW(pNodeName, pServiceName, pHints, ppResult)
-                : EAI_FAIL;
-        }
+    void *ai = NULL;
+    int rc = build_fake_addrinfo(node_a, svc_a,
+                                 pHints ? pHints->ai_socktype : 0,
+                                 pHints ? pHints->ai_protocol : 0, &ai);
+    if (rc != 0) {
+        return rc;
     }
-
-    uint32_t fake_ip = pc_fake_dns_alloc(node_a);
-    if (fake_ip == 0) {
-        return EAI_MEMORY;
-    }
-
-    ADDRINFOW *ai = (ADDRINFOW *)calloc(1, sizeof(ADDRINFOW));
-    struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
-    if (!ai || !sin) {
-        free(ai);
-        free(sin);
-        return EAI_MEMORY;
-    }
-
-    sin->sin_family = AF_INET;
-    sin->sin_addr.s_addr = fake_ip;
-    sin->sin_port = parse_service_port(svc_a);
-
-    ai->ai_family = AF_INET;
-    ai->ai_socktype = (pHints && pHints->ai_socktype) ? pHints->ai_socktype : SOCK_STREAM;
-    ai->ai_protocol = (pHints && pHints->ai_protocol) ? pHints->ai_protocol : IPPROTO_TCP;
-    ai->ai_addrlen = sizeof(struct sockaddr_in);
-    ai->ai_addr = (struct sockaddr *)sin;
-    ai->ai_canonname = NULL;
-    ai->ai_next = NULL;
-
-    pc_fake_dns_track_addrinfo(ai);
-    *ppResult = ai;
+    *ppResult = (PADDRINFOW)ai;
     pc_log("DNS-resolve (GetAddrInfoW): %s\n", node_a);
     return 0;
 }
@@ -342,12 +295,9 @@ static void WSAAPI hook_freeaddrinfo(PADDRINFOA pAddrInfo) {
     if (pc_fake_dns_try_free_addrinfo(pAddrInfo)) {
         return;
     }
-    if (!orig_freeaddrinfo) {
-        HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
-        if (ws2) orig_freeaddrinfo = (pfn_freeaddrinfo)(void *)real_get_proc(ws2, "freeaddrinfo");
-    }
-    if (orig_freeaddrinfo) {
-        orig_freeaddrinfo(pAddrInfo);
+    pfn_freeaddrinfo real_fai = (pfn_freeaddrinfo)resolve_ws2_orig((void **)&orig_freeaddrinfo, "freeaddrinfo");
+    if (real_fai) {
+        real_fai(pAddrInfo);
     }
 }
 
@@ -355,12 +305,9 @@ static void WSAAPI hook_FreeAddrInfoW(PADDRINFOW pAddrInfo) {
     if (pc_fake_dns_try_free_addrinfo(pAddrInfo)) {
         return;
     }
-    if (!orig_FreeAddrInfoW) {
-        HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
-        if (ws2) orig_FreeAddrInfoW = (pfn_FreeAddrInfoW)(void *)real_get_proc(ws2, "FreeAddrInfoW");
-    }
-    if (orig_FreeAddrInfoW) {
-        orig_FreeAddrInfoW(pAddrInfo);
+    pfn_FreeAddrInfoW real_faiw = (pfn_FreeAddrInfoW)resolve_ws2_orig((void **)&orig_FreeAddrInfoW, "FreeAddrInfoW");
+    if (real_faiw) {
+        real_faiw(pAddrInfo);
     }
 }
 
@@ -393,19 +340,21 @@ static const pc_iat_hook_t g_iat_hooks[] = {
     { "kernel32.dll", "CreateProcessW",  0,  (void *)hook_CreateProcessW,  (void **)&orig_CreateProcessW },
 };
 
-static HMODULE WINAPI hook_LoadLibraryA(LPCSTR lpLibFileName) {
-    HMODULE mod = orig_LoadLibraryA ? orig_LoadLibraryA(lpLibFileName) : LoadLibraryA(lpLibFileName);
-    if (mod && !tls_in_hook) {
+static void patch_loaded_module(HMODULE mod, DWORD flags) {
+    if (mod && !tls_in_hook && !(flags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
         pc_iat_patch_module(mod, g_iat_hooks, _countof(g_iat_hooks));
     }
+}
+
+static HMODULE WINAPI hook_LoadLibraryA(LPCSTR lpLibFileName) {
+    HMODULE mod = orig_LoadLibraryA ? orig_LoadLibraryA(lpLibFileName) : LoadLibraryA(lpLibFileName);
+    patch_loaded_module(mod, 0);
     return mod;
 }
 
 static HMODULE WINAPI hook_LoadLibraryW(LPCWSTR lpLibFileName) {
     HMODULE mod = orig_LoadLibraryW ? orig_LoadLibraryW(lpLibFileName) : LoadLibraryW(lpLibFileName);
-    if (mod && !tls_in_hook) {
-        pc_iat_patch_module(mod, g_iat_hooks, _countof(g_iat_hooks));
-    }
+    patch_loaded_module(mod, 0);
     return mod;
 }
 
@@ -413,9 +362,7 @@ static HMODULE WINAPI hook_LoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile, DW
     HMODULE mod = orig_LoadLibraryExA
         ? orig_LoadLibraryExA(lpLibFileName, hFile, dwFlags)
         : LoadLibraryExA(lpLibFileName, hFile, dwFlags);
-    if (mod && !tls_in_hook && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
-        pc_iat_patch_module(mod, g_iat_hooks, _countof(g_iat_hooks));
-    }
+    patch_loaded_module(mod, dwFlags);
     return mod;
 }
 
@@ -423,9 +370,7 @@ static HMODULE WINAPI hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
     HMODULE mod = orig_LoadLibraryExW
         ? orig_LoadLibraryExW(lpLibFileName, hFile, dwFlags)
         : LoadLibraryExW(lpLibFileName, hFile, dwFlags);
-    if (mod && !tls_in_hook && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
-        pc_iat_patch_module(mod, g_iat_hooks, _countof(g_iat_hooks));
-    }
+    patch_loaded_module(mod, dwFlags);
     return mod;
 }
 

@@ -23,9 +23,9 @@ Requirements: Visual Studio (with C/C++ x64 build tools) and CMake.
 ```
 
 Outputs are placed in `build\bin\`:
-- `vibedchains.exe` (CLI launcher)
-- `vibedchains_hook.dll` (IAT hook & proxy engine DLL)
-- `vibedchains.conf` (default config; `proxychains.conf` also supported as fallback)
+- `proxychains2.exe` (CLI launcher)
+- `proxychains2_hook.dll` (IAT hook & proxy engine DLL)
+- `proxychains2.conf` (default config; `proxychains.conf` also supported as fallback)
 - `test_client.exe` and `test_suite.exe` (end-to-end test suite)
 
 All binaries are built with the static MSVC CRT (`/MT`) so no external VC++ Redistributable is required.
@@ -33,26 +33,26 @@ All binaries are built with the static MSVC CRT (`/MT`) so no external VC++ Redi
 ## Usage
 
 ```powershell
-.\build\bin\vibedchains.exe [-q] [-f <config_file>] <program> [args...]
+.\build\bin\proxychains2.exe [-q] [-f <config_file>] <program> [args...]
 ```
 
 Example:
 ```powershell
-.\build\bin\vibedchains.exe -f .\vibedchains.conf curl.exe https://example.com
+.\build\bin\proxychains2.exe -f .\proxychains2.conf curl.exe https://example.com
 ```
 
 ### Config Search Order
 
 1. `-f <config_file>` CLI argument
-2. `VIBEDCHAINS_CONF_FILE` or `PROXYCHAINS_CONF_FILE` environment variable
-3. `.\vibedchains.conf` or `.\proxychains.conf` (current working directory)
-4. `<exe_dir>\vibedchains.conf` or `<exe_dir>\proxychains.conf` (next to `vibedchains.exe`)
-5. `%USERPROFILE%\.vibedchains\vibedchains.conf` or `%USERPROFILE%\.proxychains\proxychains.conf`
+2. `PROXYCHAINS2_CONF_FILE` or `PROXYCHAINS_CONF_FILE` environment variable
+3. `.\proxychains2.conf` or `.\proxychains.conf` (current working directory)
+4. `<exe_dir>\proxychains2.conf` or `<exe_dir>\proxychains.conf` (next to `proxychains2.exe`)
+5. `%USERPROFILE%\.proxychains\proxychains2.conf` or `%USERPROFILE%\.proxychains\proxychains.conf`
 
 ## Architecture
 
-1. **`vibedchains.exe`** (`src/launcher/`): Parses CLI options, locates `vibedchains.conf` (or `proxychains.conf`) and `vibedchains_hook.dll`, spawns the target x64 process with `CREATE_SUSPENDED`, injects `vibedchains_hook.dll` via `VirtualAllocEx` + `WriteProcessMemory` + `CreateRemoteThread(LoadLibraryW)`, and resumes the main thread.
-2. **`vibedchains_hook.dll`** (`src/hook/`):
+1. **`proxychains2.exe`** (`src/launcher/`): Parses CLI options, locates `proxychains2.conf` (or `proxychains.conf`) and `proxychains2_hook.dll`, spawns the target x64 process with `CREATE_SUSPENDED`, injects `proxychains2_hook.dll` via `VirtualAllocEx` + `WriteProcessMemory` + `CreateRemoteThread(LoadLibraryW)`, and resumes the main thread.
+2. **`proxychains2_hook.dll`** (`src/hook/`):
    - `iat_hook.c`: Walks PE Import Address Tables of all loaded modules and patches `ws2_32.dll` / `wsock32.dll` / `kernel32.dll` imports.
    - `fake_dns.c`: Thread-safe mapping between hostnames and synthetic IPs in `<remote_dns_subnet>.0.0.0/8`.
    - `proxy_proto.c`: Blocking/non-blocking-aware SOCKS4/4a, SOCKS5, and HTTP `CONNECT` protocol clients.
@@ -67,6 +67,6 @@ Example:
 
 ## Limitations
 
-- **x64 only:** Both `vibedchains.exe` and `vibedchains_hook.dll` target x64 Windows; 32-bit (WoW64) targets are rejected cleanly by the launcher.
+- **x64 only:** Both `proxychains2.exe` and `proxychains2_hook.dll` target x64 Windows; 32-bit (WoW64) targets are rejected cleanly by the launcher.
 - **TCP (`SOCK_STREAM`) IPv4 only:** UDP and raw sockets are passed through directly, matching `haad/proxychains`.
 - **Dynamically linked Winsock2:** Statically linked or raw-syscall binaries without `ws2_32.dll` imports are not intercepted.

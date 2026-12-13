@@ -27,82 +27,61 @@ void pc_config_init_defaults(pc_config_t *cfg) {
     cfg->tcp_connect_timeout_ms = 8000;
 }
 
+static int try_config_candidate(const wchar_t *path, wchar_t *out_path, size_t out_cch) {
+    if (!file_exists_w(path)) {
+        return 0;
+    }
+    DWORD n = GetFullPathNameW(path, (DWORD)out_cch, out_path, NULL);
+    return (n > 0 && n < out_cch) ? 1 : 0;
+}
+
 int pc_config_find_path(const wchar_t *cli_path, wchar_t *out_path, size_t out_cch) {
     wchar_t candidate[MAX_PATH];
 
     if (cli_path && cli_path[0]) {
-        if (file_exists_w(cli_path)) {
-            GetFullPathNameW(cli_path, (DWORD)out_cch, out_path, NULL);
+        return try_config_candidate(cli_path, out_path, out_cch);
+    }
+
+    const wchar_t *env_vars[2] = { L"PROXYCHAINS2_CONF_FILE", L"PROXYCHAINS_CONF_FILE" };
+    for (int i = 0; i < 2; i++) {
+        DWORD env_len = GetEnvironmentVariableW(env_vars[i], candidate, MAX_PATH);
+        if (env_len > 0 && env_len < MAX_PATH && try_config_candidate(candidate, out_path, out_cch)) {
             return 1;
         }
-        return 0;
     }
 
-    DWORD env_len = GetEnvironmentVariableW(L"VIBEDCHAINS_CONF_FILE", candidate, MAX_PATH);
-    if (env_len > 0 && env_len < MAX_PATH && file_exists_w(candidate)) {
-        GetFullPathNameW(candidate, (DWORD)out_cch, out_path, NULL);
-        return 1;
+    const wchar_t *names[2] = { L"proxychains2.conf", L"proxychains.conf" };
+    for (int i = 0; i < 2; i++) {
+        if (try_config_candidate(names[i], out_path, out_cch)) {
+            return 1;
+        }
     }
 
-    env_len = GetEnvironmentVariableW(L"PROXYCHAINS_CONF_FILE", candidate, MAX_PATH);
-    if (env_len > 0 && env_len < MAX_PATH && file_exists_w(candidate)) {
-        GetFullPathNameW(candidate, (DWORD)out_cch, out_path, NULL);
-        return 1;
-    }
-
-    if (file_exists_w(L"vibedchains.conf")) {
-        GetFullPathNameW(L"vibedchains.conf", (DWORD)out_cch, out_path, NULL);
-        return 1;
-    }
-
-    if (file_exists_w(L"proxychains.conf")) {
-        GetFullPathNameW(L"proxychains.conf", (DWORD)out_cch, out_path, NULL);
-        return 1;
-    }
-
-    DWORD mod_len = GetModuleFileNameW(NULL, candidate, MAX_PATH);
+    wchar_t base_dir[MAX_PATH];
+    DWORD mod_len = GetModuleFileNameW(NULL, base_dir, MAX_PATH);
     if (mod_len > 0 && mod_len < MAX_PATH) {
-        wchar_t *slash = wcsrchr(candidate, L'\\');
+        wchar_t *slash = wcsrchr(base_dir, L'\\');
         if (slash) {
             *(slash + 1) = L'\0';
-            wchar_t exe_dir[MAX_PATH];
-            wcscpy(exe_dir, candidate);
-
-            _snwprintf(candidate, MAX_PATH, L"%svibedchains.conf", exe_dir);
-            candidate[MAX_PATH - 1] = L'\0';
-            if (file_exists_w(candidate)) {
-                wcsncpy(out_path, candidate, out_cch - 1);
-                out_path[out_cch - 1] = L'\0';
-                return 1;
-            }
-
-            _snwprintf(candidate, MAX_PATH, L"%sproxychains.conf", exe_dir);
-            candidate[MAX_PATH - 1] = L'\0';
-            if (file_exists_w(candidate)) {
-                wcsncpy(out_path, candidate, out_cch - 1);
-                out_path[out_cch - 1] = L'\0';
-                return 1;
+            for (int i = 0; i < 2; i++) {
+                _snwprintf(candidate, MAX_PATH, L"%s%s", base_dir, names[i]);
+                candidate[MAX_PATH - 1] = L'\0';
+                if (try_config_candidate(candidate, out_path, out_cch)) {
+                    return 1;
+                }
             }
         }
     }
 
     wchar_t home[MAX_PATH];
-    env_len = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
-    if (env_len > 0 && env_len < MAX_PATH) {
-        _snwprintf(candidate, MAX_PATH, L"%s\\.vibedchains\\vibedchains.conf", home);
-        candidate[MAX_PATH - 1] = L'\0';
-        if (file_exists_w(candidate)) {
-            wcsncpy(out_path, candidate, out_cch - 1);
-            out_path[out_cch - 1] = L'\0';
-            return 1;
-        }
-
-        _snwprintf(candidate, MAX_PATH, L"%s\\.proxychains\\proxychains.conf", home);
-        candidate[MAX_PATH - 1] = L'\0';
-        if (file_exists_w(candidate)) {
-            wcsncpy(out_path, candidate, out_cch - 1);
-            out_path[out_cch - 1] = L'\0';
-            return 1;
+    DWORD home_len = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+    if (home_len > 0 && home_len < MAX_PATH) {
+        for (int i = 0; i < 2; i++) {
+            _snwprintf(candidate, MAX_PATH, L"%s\\.proxychains\\%s", home, names[i]);
+            candidate[MAX_PATH - 1] = L'\0';
+            if (try_config_candidate(candidate, out_path, out_cch)) {
+                return 1;
+            }
         }
     }
 
@@ -218,10 +197,18 @@ int pc_config_load(const wchar_t *path, pc_config_t *cfg) {
         return 0;
     }
 
-    LARGE_INTEGER fsize;
-    if (!GetFileSizeEx(hFile, &fsize) || fsize.QuadPart <= 0 || fsize.QuadPart > (4 * 1024 * 1024)) {
+    LARGE_INTEGER fsize = {0};
+    if (!GetFileSizeEx(hFile, &fsize)) {
         CloseHandle(hFile);
-        return (fsize.QuadPart == 0) ? 1 : 0;
+        return 0;
+    }
+    if (fsize.QuadPart == 0) {
+        CloseHandle(hFile);
+        return 1;
+    }
+    if (fsize.QuadPart < 0 || fsize.QuadPart > (4 * 1024 * 1024)) {
+        CloseHandle(hFile);
+        return 0;
     }
 
     DWORD size = (DWORD)fsize.QuadPart;

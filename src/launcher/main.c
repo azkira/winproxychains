@@ -9,8 +9,8 @@
 
 static void print_usage(void) {
     fwprintf(stderr,
-             L"WinProxyChains - Windows x64 ProxyChains recreation\n"
-             L"Usage: vibedchains.exe [-q] [-f <config_file>] <program> [args...]\n"
+             L"proxychains2 - Windows x64 ProxyChains recreation\n"
+             L"Usage: proxychains2.exe [-q] [-f <config_file>] <program> [args...]\n"
              L"  -q               Quiet mode (suppress proxychains logs)\n"
              L"  -f <config_file> Specify configuration file path\n");
 }
@@ -88,7 +88,7 @@ static int find_hook_dll(wchar_t *out_path, size_t out_cch) {
     }
     *(slash + 1) = L'\0';
 
-    const wchar_t *names[2] = { L"vibedchains_hook.dll", L"proxychains_hook.dll" };
+    const wchar_t *names[2] = { L"proxychains2_hook.dll", L"proxychains_hook.dll" };
     for (int i = 0; i < 2; i++) {
         _snwprintf(out_path, out_cch, L"%s%s", exe_dir, names[i]);
         out_path[out_cch - 1] = L'\0';
@@ -150,7 +150,7 @@ int wmain(int argc, wchar_t **argv) {
 
     wchar_t dll_path[MAX_PATH];
     if (!find_hook_dll(dll_path, MAX_PATH)) {
-        fwprintf(stderr, L"[proxychains] error: vibedchains_hook.dll not found next to vibedchains.exe\n");
+        fwprintf(stderr, L"[proxychains] error: proxychains2_hook.dll not found next to proxychains2.exe\n");
         pc_log_cleanup();
         return 1;
     }
@@ -194,20 +194,12 @@ int wmain(int argc, wchar_t **argv) {
 
     if (!pc_is_process_x64(pi.hProcess)) {
         fwprintf(stderr, L"[proxychains] error: target process is 32-bit (WoW64); only x64 targets are supported\n");
-        TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        pc_log_cleanup();
-        return 1;
+        goto fail_child;
     }
 
     if (!pc_inject_dll(pi.hProcess, dll_path)) {
         fwprintf(stderr, L"[proxychains] error: DLL injection failed\n");
-        TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        pc_log_cleanup();
-        return 1;
+        goto fail_child;
     }
 
     ResumeThread(pi.hThread);
@@ -220,4 +212,11 @@ int wmain(int argc, wchar_t **argv) {
     CloseHandle(pi.hProcess);
     pc_log_cleanup();
     return (int)exit_code;
+
+fail_child:
+    TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    pc_log_cleanup();
+    return 1;
 }

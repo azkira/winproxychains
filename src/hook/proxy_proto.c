@@ -138,8 +138,6 @@ static void base64_encode(const char *in, size_t in_len, char *out, size_t out_c
         uint32_t b = i < in_len ? data[i++] : 0;
         uint32_t c = i < in_len ? data[i++] : 0;
         uint32_t triple = (a << 16) | (b << 8) | c;
-        size_t rem = in_len - (i - (in_len % 3 == 0 ? 3 : 0));
-        (void)rem;
 
         out[j++] = tbl[(triple >> 18) & 0x3F];
         out[j++] = tbl[(triple >> 12) & 0x3F];

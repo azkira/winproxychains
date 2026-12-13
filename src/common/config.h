@@ -22,9 +22,7 @@ typedef enum {
 
 typedef enum {
     PC_STATE_PLAY = 0,
-    PC_STATE_DOWN,
-    PC_STATE_BLOCKED,
-    PC_STATE_BUSY
+    PC_STATE_DOWN
 } pc_proxy_state_t;
 
 typedef struct {

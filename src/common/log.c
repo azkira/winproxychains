@@ -24,10 +24,6 @@ void pc_log_set_quiet(int quiet) {
     g_quiet = quiet ? 1 : 0;
 }
 
-int pc_log_is_quiet(void) {
-    return g_quiet;
-}
-
 void pc_log(const char *fmt, ...) {
     if (g_quiet) {
         return;
